@@ -1,0 +1,65 @@
+services:
+  app:
+    image: {{PROJECT_NAME}}-dev-image:latest
+    container_name: {{PROJECT_NAME}}-app-container
+
+    user: vscode
+
+    build:
+      context: .
+      dockerfile: .devcontainer/Dockerfile
+
+    working_dir: /workspace
+    stdin_open: true
+
+    volumes:
+      # Maps your local files into the container
+      - .:/workspace
+      # NuGet's global packages cache lives in a named volume, not the bind
+      # mount, so that:
+      #  - restored packages never touch your host OS
+      #  - Windows/WSL2 bind-mount performance isn't tanked by the cache
+      #  - restored packages survive container rebuilds
+      - {{PROJECT_NAME}}-nuget:/home/vscode/.nuget/packages
+
+    ports:
+      - "${DEV_PORT:-5000}:${DEV_PORT:-5000}"
+    environment:
+      - ASPNETCORE_URLS=http://0.0.0.0:${DEV_PORT:-5000}
+
+    # docker-compose.yml is the source of truth for this environment: all
+    # setup happens here, not in a devcontainer postCreateCommand, so the
+    # exact same behavior applies whether you use VS Code or plain `docker
+    # compose up`.
+    command: |
+      bash -c "
+      sudo chown vscode:vscode /home/vscode/.nuget;
+      if [ ! -f /home/vscode/.nuget/packages/.volume_initialized ]; then
+        echo 'First-time volume detected (root ownership). Fixing permissions...';
+        sudo chown -R vscode:vscode /home/vscode/.nuget/packages && \
+        touch /home/vscode/.nuget/packages/.volume_initialized;
+      fi;
+
+      if ! ls *.csproj >/dev/null 2>&1 && ! ls *.sln >/dev/null 2>&1; then
+        echo '';
+        echo 'No .csproj or .sln found yet. This container only sets up the';
+        echo 'environment, not the app itself. Open a shell in the running';
+        echo 'container and scaffold your app, e.g.:';
+        echo '  dotnet new webapi -o .';
+        echo 'Then run: docker compose up';
+        echo '';
+        exec sleep infinity;
+      fi;
+
+      echo 'Restoring packages...';
+      if ! dotnet restore; then
+        echo 'ERROR: dotnet restore failed. Aborting container startup.';
+        exit 1;
+      fi;
+
+      echo 'Handing terminal stream over to the dev server...' &&
+      exec ${DEV_COMMAND:-dotnet watch run --urls http://0.0.0.0:5000}
+      "
+
+volumes:
+  {{PROJECT_NAME}}-nuget:

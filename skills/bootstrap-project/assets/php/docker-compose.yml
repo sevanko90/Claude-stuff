@@ -1,0 +1,61 @@
+services:
+  app:
+    image: {{PROJECT_NAME}}-dev-image:latest
+    container_name: {{PROJECT_NAME}}-app-container
+
+    user: vscode
+
+    build:
+      context: .
+      dockerfile: .devcontainer/Dockerfile
+
+    working_dir: /workspace
+    stdin_open: true
+
+    volumes:
+      # Maps your local files into the container
+      - .:/workspace
+      # vendor/ lives in a named volume, not the bind mount, so that:
+      #  - compiled/native extensions built in the container never touch
+      #    your host OS
+      #  - Windows/WSL2 bind-mount performance isn't tanked by vendor/
+      #  - installed packages survive container rebuilds
+      - {{PROJECT_NAME}}-vendor:/workspace/vendor
+
+    ports:
+      - "${DEV_PORT:-8000}:${DEV_PORT:-8000}"
+
+    # docker-compose.yml is the source of truth for this environment: all
+    # setup happens here, not in a devcontainer postCreateCommand, so the
+    # exact same behavior applies whether you use VS Code or plain `docker
+    # compose up`.
+    command: |
+      sh -c "
+      if [ ! -f /workspace/vendor/.volume_initialized ]; then
+        echo 'First-time volume detected (root ownership). Fixing permissions...';
+        sudo chown -R vscode:vscode /workspace/vendor && \
+        touch /workspace/vendor/.volume_initialized;
+      fi;
+
+      if [ -f composer.json ]; then
+        echo 'Installing dependencies...';
+        if ! composer install; then
+          echo 'ERROR: composer install failed. Aborting container startup.';
+          exit 1;
+        fi;
+      else
+        echo '';
+        echo 'No composer.json found yet. This container only sets up the';
+        echo 'environment, not the app itself. Open a shell in the running';
+        echo 'container and scaffold your app, e.g.:';
+        echo '  composer init';
+        echo '  composer create-project laravel/laravel .';
+        echo '';
+      fi;
+
+      echo 'Handing terminal stream over to the dev server...' &&
+      exec ${DEV_COMMAND:-php -S 0.0.0.0:8000 -t .}
+      "
+
+volumes:
+  {{PROJECT_NAME}}-vendor:

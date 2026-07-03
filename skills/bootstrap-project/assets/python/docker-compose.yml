@@ -1,0 +1,67 @@
+services:
+  app:
+    image: {{PROJECT_NAME}}-dev-image:latest
+    container_name: {{PROJECT_NAME}}-app-container
+
+    user: vscode
+
+    build:
+      context: .
+      dockerfile: .devcontainer/Dockerfile
+
+    working_dir: /workspace
+    stdin_open: true
+
+    volumes:
+      # Maps your local files into the container
+      - .:/workspace
+      # The virtualenv lives in a named volume, not the bind mount, so that:
+      #  - compiled/native wheels built in the container never touch your
+      #    host OS
+      #  - Windows/WSL2 bind-mount performance isn't tanked by a large venv
+      #  - installed packages survive container rebuilds
+      - {{PROJECT_NAME}}-venv:/workspace/.venv
+
+    ports:
+      - "${DEV_PORT:-8000}:${DEV_PORT:-8000}"
+    environment:
+      - PYTHONUNBUFFERED=1
+
+    # docker-compose.yml is the source of truth for this environment: all
+    # setup happens here, not in a devcontainer postCreateCommand, so the
+    # exact same behavior applies whether you use VS Code or plain `docker
+    # compose up`.
+    command: |
+      bash -c "
+      if [ ! -f /workspace/.venv/.volume_initialized ]; then
+        echo 'First-time volume detected (root ownership). Fixing permissions...';
+        sudo chown -R vscode:vscode /workspace/.venv && \
+        touch /workspace/.venv/.volume_initialized;
+      fi;
+
+      if [ ! -f /workspace/.venv/bin/activate ]; then
+        python -m venv /workspace/.venv;
+      fi;
+      . /workspace/.venv/bin/activate;
+
+      if [ -f requirements.txt ]; then
+        echo 'Installing dependencies...';
+        pip install -r requirements.txt || exit 1;
+      elif [ -f pyproject.toml ]; then
+        echo 'Installing dependencies...';
+        pip install -e . || exit 1;
+      else
+        echo '';
+        echo 'No requirements.txt or pyproject.toml found yet. This container';
+        echo 'only sets up the environment, not the app itself. Open a shell';
+        echo 'in the running container and scaffold your app (Flask, FastAPI,';
+        echo 'Django...), then set DEV_COMMAND in .env to match.';
+        echo '';
+      fi;
+
+      echo 'Handing terminal stream over to the dev server...' &&
+      exec ${DEV_COMMAND:-python -m http.server 8000}
+      "
+
+volumes:
+  {{PROJECT_NAME}}-venv:
